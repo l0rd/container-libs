@@ -4,8 +4,10 @@ func getDefaultCgroupsMode() string {
 	return "enabled"
 }
 
+// getDefaultLockType returns "file": darwin has no POSIX shared-memory locks
+// for the native engine, which uses libpod's file lock manager instead.
 func getDefaultLockType() string {
-	return "shm"
+	return "file"
 }
 
 func getLibpodTmpDir() string {

@@ -1,4 +1,4 @@
-//go:build !linux && !windows && !solaris && !(freebsd && cgo)
+//go:build !linux && !windows && !solaris && !darwin && !(freebsd && cgo)
 
 package system
 
