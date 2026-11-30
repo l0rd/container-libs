@@ -358,6 +358,10 @@ func (s *store) Check(options *CheckOptions) (CheckReport, error) {
 				if err := func() error {
 					// Mount the layer.
 					mountPoint, err := s.graphDriver.Get(id, drivers.MountOpts{MountLabel: layer.MountLabel, Options: []string{"ro"}})
+					if errors.Is(err, drivers.ErrNotSupported) {
+						// The driver never mounts layers, that's not damage.
+						return nil
+					}
 					if err != nil {
 						return err
 					}
