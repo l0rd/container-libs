@@ -1,3 +1,5 @@
+//go:build !linux
+
 package pasta
 
 import (
@@ -6,7 +8,7 @@ import (
 	"go.podman.io/common/libnetwork/types"
 )
 
-var errPestoNotSupported = errors.New("pesto is not supported on FreeBSD")
+var errPestoNotSupported = errors.New("pesto is only supported on Linux")
 
 func (p *PestoClient) AddPorts(_ []types.PortMapping, _, _ string) error {
 	return errPestoNotSupported

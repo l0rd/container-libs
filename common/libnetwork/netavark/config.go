@@ -1,4 +1,4 @@
-//go:build linux || freebsd
+//go:build linux || freebsd || darwin
 
 package netavark
 
@@ -115,6 +115,27 @@ func (n *netavarkNetwork) NetworkCreate(net types.Network, options *types.Networ
 	return *network, nil
 }
 
+// Used is what other networks and the host use.
+type Used struct {
+	Interfaces []string          `json:"interfaces"`
+	Names      map[string]string `json:"names"`
+	Subnets    []types.IPNet     `json:"subnets"`
+}
+
+// ConfigOpts are options of network creation.
+type ConfigOpts struct {
+	SubnetPools          []config.SubnetPool `json:"subnet_pools"`
+	DefaultInterfaceName string              `json:"default_interface_name"`
+	CheckUsedSubnets     bool                `json:"check_used_subnets"`
+}
+
+// CreateConfigOptions is what network creation takes.
+type CreateConfigOptions struct {
+	Network types.Network `json:"network"`
+	Used    Used          `json:"used"`
+	Options ConfigOpts    `json:"options"`
+}
+
 func (n *netavarkNetwork) networkCreate(newNetwork *types.Network, defaultNet bool) (*types.Network, error) {
 	// if no driver is set use the default one
 	if newNetwork.Driver == "" {
@@ -158,24 +179,6 @@ func (n *netavarkNetwork) networkCreate(newNetwork *types.Network, defaultNet bo
 		usedNames[name] = network.ID
 	}
 
-	type Used struct {
-		Interfaces []string          `json:"interfaces"`
-		Names      map[string]string `json:"names"`
-		Subnets    []types.IPNet     `json:"subnets"`
-	}
-
-	type ConfigOpts struct {
-		SubnetPools          []config.SubnetPool `json:"subnet_pools"`
-		DefaultInterfaceName string              `json:"default_interface_name"`
-		CheckUsedSubnets     bool                `json:"check_used_subnets"`
-	}
-
-	type CreateConfigOptions struct {
-		Network types.Network `json:"network"`
-		Used    Used          `json:"used"`
-		Options ConfigOpts    `json:"options"`
-	}
-
 	subnets := make([]types.IPNet, len(usedSubnets))
 	for i, subnet := range usedSubnets {
 		subnets[i] = types.IPNet{IPNet: *subnet}
@@ -198,8 +201,7 @@ func (n *netavarkNetwork) networkCreate(newNetwork *types.Network, defaultNet bo
 	if !slices.Contains(builtinDrivers, newNetwork.Driver) {
 		needsPlugin = true
 	}
-	var result *types.Network
-	err = n.execNetavark([]string{"create"}, needsPlugin, &opts, &result)
+	result, err := n.createNetworkConfig(&opts, needsPlugin)
 	if err != nil {
 		if strings.Contains(err.Error(), "network already exists") {
 			return nil, fmt.Errorf("%w%.0w", err, types.ErrNetworkExists)

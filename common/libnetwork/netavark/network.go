@@ -1,4 +1,4 @@
-//go:build linux || freebsd
+//go:build linux || freebsd || darwin
 
 package netavark
 
@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"time"
 
@@ -17,7 +18,6 @@ import (
 	"go.podman.io/common/libnetwork/pasta"
 	"go.podman.io/common/libnetwork/types"
 	"go.podman.io/common/pkg/config"
-	"go.podman.io/common/pkg/version"
 	"go.podman.io/storage/pkg/lockfile"
 	"go.podman.io/storage/pkg/unshare"
 )
@@ -125,7 +125,8 @@ func NewNetworkInterface(conf *InitConfig) (types.ContainerNetwork, error) {
 
 	// root needs to use a globally unique lock because there is only one host netns
 	lockPath := defaultRootLockPath
-	if useRootlessNetns {
+	// On darwin, each user has networks of their own.
+	if useRootlessNetns || runtime.GOOS == "darwin" {
 		lockPath = filepath.Join(conf.NetworkConfigDir, "netavark.lock")
 	}
 
@@ -383,38 +384,6 @@ func (n *netavarkNetwork) Len() int {
 // DefaultInterfaceName return the default bridge name, must be suffixed with a number.
 func (n *netavarkNetwork) DefaultInterfaceName() string {
 	return defaultBridgeName
-}
-
-// NetworkInfo return the network information about binary path,
-// package version and program version.
-func (n *netavarkNetwork) NetworkInfo() types.NetworkInfo {
-	path := n.netavarkBinary
-	packageVersion := version.Package(path)
-	programVersion, err := version.Program(path)
-	if err != nil {
-		logrus.Infof("Failed to get the netavark version: %v", err)
-	}
-	info := types.NetworkInfo{
-		Backend:        types.Netavark,
-		Version:        programVersion,
-		Package:        packageVersion,
-		Path:           path,
-		DefaultNetwork: n.defaultNetwork,
-	}
-
-	dnsPath := n.aardvarkBinary
-	dnsPackage := version.Package(dnsPath)
-	dnsProgram, err := version.Program(dnsPath)
-	if err != nil {
-		logrus.Infof("Failed to get the aardvark version: %v", err)
-	}
-	info.DNS = types.DNSNetworkInfo{
-		Package: dnsPackage,
-		Path:    dnsPath,
-		Version: dnsProgram,
-	}
-
-	return info
 }
 
 func (n *netavarkNetwork) Network(nameOrID string) (*types.Network, error) {

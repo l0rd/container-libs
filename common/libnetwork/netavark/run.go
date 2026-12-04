@@ -14,6 +14,7 @@ import (
 	"go.podman.io/common/libnetwork/pasta"
 	"go.podman.io/common/libnetwork/types"
 	"go.podman.io/common/pkg/config"
+	"go.podman.io/common/pkg/version"
 )
 
 type netavarkOptions struct {
@@ -45,25 +46,6 @@ func (n *netavarkNetwork) validateSetupOptions(namespacePath string, options typ
 		err := validatePerNetworkOpts(network, &net.PerNetworkOptions)
 		if err != nil {
 			return err
-		}
-	}
-	return nil
-}
-
-// validatePerNetworkOpts checks that all given static ips are in a subnet on this network.
-func validatePerNetworkOpts(network *types.Network, netOpts *types.PerNetworkOptions) error {
-	if netOpts.InterfaceName == "" {
-		return fmt.Errorf("interface name on network %s is empty", network.Name)
-	}
-	if network.IPAMOptions[types.Driver] == types.HostLocalIPAMDriver {
-	outer:
-		for _, ip := range netOpts.StaticIPs {
-			for _, s := range network.Subnets {
-				if s.Subnet.Contains(ip) {
-					continue outer
-				}
-			}
-			return fmt.Errorf("requested static ip %s not in any subnet on network %s", ip.String(), network.Name)
 		}
 	}
 	return nil
@@ -422,4 +404,45 @@ func firstIPsFromStatus(status map[string]types.StatusBlock, networkOrder []stri
 		}
 	}
 	return
+}
+
+// NetworkInfo return the network information about binary path,
+// package version and program version.
+func (n *netavarkNetwork) NetworkInfo() types.NetworkInfo {
+	path := n.netavarkBinary
+	packageVersion := version.Package(path)
+	programVersion, err := version.Program(path)
+	if err != nil {
+		logrus.Infof("Failed to get the netavark version: %v", err)
+	}
+	info := types.NetworkInfo{
+		Backend:        types.Netavark,
+		Version:        programVersion,
+		Package:        packageVersion,
+		Path:           path,
+		DefaultNetwork: n.defaultNetwork,
+	}
+
+	dnsPath := n.aardvarkBinary
+	dnsPackage := version.Package(dnsPath)
+	dnsProgram, err := version.Program(dnsPath)
+	if err != nil {
+		logrus.Infof("Failed to get the aardvark version: %v", err)
+	}
+	info.DNS = types.DNSNetworkInfo{
+		Package: dnsPackage,
+		Path:    dnsPath,
+		Version: dnsProgram,
+	}
+
+	return info
+}
+
+// createNetworkConfig fills the configuration of a new network.
+func (n *netavarkNetwork) createNetworkConfig(opts *CreateConfigOptions, needsPlugin bool) (*types.Network, error) {
+	var result *types.Network
+	if err := n.execNetavark([]string{"create"}, needsPlugin, opts, &result); err != nil {
+		return nil, err
+	}
+	return result, nil
 }

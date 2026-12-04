@@ -1,4 +1,4 @@
-//go:build linux || freebsd
+//go:build linux || freebsd || darwin
 
 package netavark
 
@@ -401,4 +401,23 @@ func requiresIPAMAlloc(network *types.Network) bool {
 
 	// no subnets == no ips to assign
 	return len(network.Subnets) > 0
+}
+
+// validatePerNetworkOpts checks that all given static ips are in a subnet on this network.
+func validatePerNetworkOpts(network *types.Network, netOpts *types.PerNetworkOptions) error {
+	if netOpts.InterfaceName == "" {
+		return fmt.Errorf("interface name on network %s is empty", network.Name)
+	}
+	if network.IPAMOptions[types.Driver] == types.HostLocalIPAMDriver {
+	outer:
+		for _, ip := range netOpts.StaticIPs {
+			for _, s := range network.Subnets {
+				if s.Subnet.Contains(ip) {
+					continue outer
+				}
+			}
+			return fmt.Errorf("requested static ip %s not in any subnet on network %s", ip.String(), network.Name)
+		}
+	}
+	return nil
 }
