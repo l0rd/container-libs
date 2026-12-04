@@ -35,7 +35,7 @@ func capName(c capability.Cap) string {
 // capStrList returns all capabilities supported by the currently running kernel,
 // or an error if the list can not be obtained.
 var capStrList = sync.OnceValues(func() ([]string, error) {
-	list, err := capability.ListSupported()
+	list, err := listSupported()
 	if err != nil {
 		return nil, err
 	}
@@ -51,30 +51,6 @@ var capStrList = sync.OnceValues(func() ([]string, error) {
 func BoundingSet() ([]string, error) {
 	return boundingSet()
 }
-
-var boundingSet = sync.OnceValues(func() ([]string, error) {
-	currentCaps, err := capability.NewPid2(0)
-	if err != nil {
-		return nil, err
-	}
-	err = currentCaps.Load()
-	if err != nil {
-		return nil, err
-	}
-	list, err := capability.ListSupported()
-	if err != nil {
-		return nil, err
-	}
-	var r []string
-	for _, c := range list {
-		if !currentCaps.Get(capability.BOUNDING, c) {
-			continue
-		}
-		r = append(r, capName(c))
-	}
-	slices.Sort(r)
-	return r, nil
-})
 
 // AllCapabilities returns all capabilities supported by the running kernel.
 func AllCapabilities() []string {

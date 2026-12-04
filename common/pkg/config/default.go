@@ -628,7 +628,8 @@ func (c *Config) Ulimits() []string {
 
 // PidsLimit returns the default maximum number of pids to use in containers.
 func (c *Config) PidsLimit() int64 {
-	if unshare.IsRootless() {
+	// On darwin the cgroups are those of a virtual machine, whoever runs it.
+	if unshare.IsRootless() && runtime.GOOS != "darwin" {
 		if c.Engine.CgroupManager != SystemdCgroupsManager {
 			return 0
 		}

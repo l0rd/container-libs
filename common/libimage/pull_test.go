@@ -266,3 +266,23 @@ func TestPullOCINoReference(t *testing.T) {
 	require.NoError(t, err)
 	require.True(t, exists)
 }
+
+func TestIsCustomPlatform(t *testing.T) {
+	for _, tc := range []struct {
+		goos, os, arch, variant string
+		want                    bool
+	}{
+		{"linux", "", "", "", false},
+		{"linux", "linux", "", "", true},
+		{"linux", "", "arm64", "", true},
+		{"linux", "", "", "v8", true},
+		{"darwin", "", "", "", false},
+		{"darwin", "linux", "", "", false},
+		{"darwin", "linux", "amd64", "", true},
+		{"darwin", "windows", "", "", true},
+	} {
+		options := &PullOptions{}
+		options.OS, options.Architecture, options.Variant = tc.os, tc.arch, tc.variant
+		assert.Equal(t, tc.want, isCustomPlatform(tc.goos, options), "%+v", tc)
+	}
+}

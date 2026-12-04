@@ -501,7 +501,7 @@ func (r *Runtime) copySingleImageFromRegistry(ctx context.Context, imageName str
 		}
 	}
 
-	customPlatform := len(options.Architecture)+len(options.OS)+len(options.Variant) > 0
+	customPlatform := isCustomPlatform(runtime.GOOS, options)
 	if customPlatform && pullPolicy != config.PullPolicyAlways && pullPolicy != config.PullPolicyNever {
 		// Unless the pull policy is always/never, we must
 		// pessimistically assume that the local image has an invalid
@@ -658,4 +658,15 @@ func (r *Runtime) copySingleImageFromRegistry(ctx context.Context, imageName str
 	}
 
 	return nil, resolved.FormatPullErrors(pullErrors)
+}
+
+// isCustomPlatform returns whether the options ask for another platform than
+// the one that images are pulled for by default.
+func isCustomPlatform(goos string, options *PullOptions) bool {
+	if len(options.Architecture)+len(options.Variant) > 0 {
+		return true
+	}
+	// Containers on darwin run in a Linux virtual machine.
+	isDefaultOS := options.OS == "" || (goos == "darwin" && options.OS == "linux")
+	return !isDefaultOS
 }
