@@ -14,7 +14,7 @@ func isKnownDriverName(driver string) bool {
 	// Also we can use that to handle the overlay2 special case because the option
 	// parser accepts option with that name.
 	switch driver {
-	case "overlay", "overlay2", "btrfs", "zfs", "vfs":
+	case "overlay", "overlay2", "btrfs", "zfs", "vfs", "ext4img":
 		return true
 	}
 	return false

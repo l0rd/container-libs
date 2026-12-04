@@ -10,6 +10,7 @@ import (
 	"math/rand"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 	"time"
@@ -305,6 +306,62 @@ func TestLayers(t *testing.T) {
 	require.NoError(t, d.Remove("empty"))
 	require.NoError(t, d.Remove("empty"), "removing twice")
 	assert.True(t, d.Exists("base"))
+}
+
+func TestWritableLayers(t *testing.T) {
+	require.ErrorIs(t, newDriver(t).CreateReadWrite("rw", "", nil), graphdriver.ErrNotSupported, "no template")
+	if runtime.GOOS != "darwin" {
+		t.Skip("needs clonefile")
+	}
+
+	// A sparse template, read-only as if it were installed.
+	template := filepath.Join(t.TempDir(), "template")
+	require.NoError(t, os.WriteFile(template, []byte("template"), 0o600))
+	require.NoError(t, os.Truncate(template, 1<<40))
+	require.NoError(t, os.Chmod(template, 0o444))
+
+	gd, err := Init(t.TempDir(), graphdriver.Options{DriverOptions: []string{"ext4img.upper_template=" + template}})
+	require.NoError(t, err)
+	d := gd.(*Driver)
+	applyLayer(t, d, "base", "", makeTar(t, file("f", 0o644, []byte("f"))))
+	require.NoError(t, d.CreateReadWrite("rw", "base", nil))
+	require.NoError(t, d.CreateReadWrite("rw2", "base", nil))
+
+	metadata, err := d.Metadata("rw")
+	require.NoError(t, err)
+	assert.Equal(t, map[string]string{MetadataUpper: d.upperPath("rw"), MetadataLowerImages: d.imagePath("base")}, metadata)
+
+	// The clone is writable, and independent of the template and others.
+	f, err := os.OpenFile(d.upperPath("rw"), os.O_RDWR, 0)
+	require.NoError(t, err)
+	_, err = f.WriteString("changed!")
+	require.NoError(t, err)
+	require.NoError(t, f.Close())
+	for _, name := range []string{template, d.upperPath("rw2")} {
+		f, err := os.Open(name)
+		require.NoError(t, err)
+		b := make([]byte, 8)
+		_, err = io.ReadFull(f, b)
+		require.NoError(t, err)
+		assert.Equal(t, "template", string(b))
+		require.NoError(t, f.Close())
+	}
+
+	usage, err := d.ReadWriteDiskUsage("rw")
+	require.NoError(t, err)
+	assert.Less(t, usage.Size, int64(1<<20))
+	size, err := d.DiffSize("rw", nil, "base", nil, "")
+	require.NoError(t, err)
+	assert.Less(t, size, int64(1<<20))
+
+	require.Error(t, d.CreateReadWrite("rw", "base", nil), "already exists")
+	assert.True(t, d.Exists("rw"))
+	require.NoError(t, d.Remove("rw"))
+	assert.False(t, d.Exists("rw"))
+
+	d.upperTemplate = "/missing"
+	require.ErrorIs(t, d.CreateReadWrite("rw", "", nil), fs.ErrNotExist)
+	assert.False(t, d.Exists("rw"))
 }
 
 func TestInitOptions(t *testing.T) {

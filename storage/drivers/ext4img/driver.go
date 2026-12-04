@@ -32,6 +32,7 @@ const (
 
 	layersDir  = "layers"     // one directory per layer
 	imageFile  = "layer.ext4" // the contents of the layer, relative to its parent
+	upperFile  = "upper.ext4" // the disk of a writable layer
 	parentFile = "parent"     // the ID of the parent layer, if any
 	tempDir    = "tempdirs"
 
@@ -41,6 +42,15 @@ const (
 	// MetadataLowerImages is the key of Driver.Metadata for the paths of
 	// the images of the layer's ancestors, nearest first, separated by ":".
 	MetadataLowerImages = "LowerImages"
+	// MetadataUpper is the key of Driver.Metadata for the path of the
+	// writable disk of the layer. It is only set for a layer created with
+	// CreateReadWrite. The disk holds an overlayfs upper directory, not
+	// the contents of the layer themselves.
+	MetadataUpper = "Upper"
+
+	// upperTemplateOption is the driver option for the path of an empty
+	// ext4 file system, which the disks of writable layers are cloned from.
+	upperTemplateOption = "upper_template"
 )
 
 func init() {
@@ -49,7 +59,8 @@ func init() {
 
 // Driver stores layers as ext4 images.
 type Driver struct {
-	home string
+	home          string
+	upperTemplate string // may be empty
 }
 
 var (
@@ -62,20 +73,26 @@ func Init(home string, options graphdriver.Options) (graphdriver.Driver, error) 
 	if options.ImageStore != "" {
 		return nil, errors.New("the ext4img driver does not support a separate image store")
 	}
+	d := &Driver{home: home}
 	for _, option := range options.DriverOptions {
-		name, key, _, err := driver.ParseDriverOption(option)
+		name, key, value, err := driver.ParseDriverOption(option)
 		if err != nil {
 			return nil, err
 		}
 		if name != "" && name != driverName {
 			continue // meant for another driver
 		}
-		return nil, fmt.Errorf("ext4img driver: unknown option %q (%q)", key, option)
+		switch key {
+		case upperTemplateOption:
+			d.upperTemplate = value
+		default:
+			return nil, fmt.Errorf("ext4img driver: unknown option %q (%q)", key, option)
+		}
 	}
 	if err := os.MkdirAll(filepath.Join(home, layersDir), 0o700); err != nil {
 		return nil, err
 	}
-	return &Driver{home: home}, nil
+	return d, nil
 }
 
 func (d *Driver) dir(id string) string {
@@ -84,6 +101,10 @@ func (d *Driver) dir(id string) string {
 
 func (d *Driver) imagePath(id string) string {
 	return filepath.Join(d.dir(id), imageFile)
+}
+
+func (d *Driver) upperPath(id string) string {
+	return filepath.Join(d.dir(id), upperFile)
 }
 
 // String returns the name of the driver.
@@ -145,6 +166,13 @@ func (d *Driver) Metadata(id string) (map[string]string, error) {
 	if len(lower) > 0 {
 		res[MetadataLowerImages] = strings.Join(lower, ":")
 	}
+	upper := d.upperPath(id)
+	switch err := fileutils.Exists(upper); {
+	case err == nil:
+		res[MetadataUpper] = upper
+	case !errors.Is(err, fs.ErrNotExist):
+		return nil, err
+	}
 	return res, nil
 }
 
@@ -180,10 +208,20 @@ func (d *Driver) Create(id, parent string, opts *graphdriver.CreateOpts) (retErr
 	return os.WriteFile(filepath.Join(dir, parentFile), []byte(parent), 0o600)
 }
 
-// CreateReadWrite is not supported yet: a container's writable layer will be
-// a disk cloned from an empty ext4 template.
-func (d *Driver) CreateReadWrite(_, _ string, _ *graphdriver.CreateOpts) error {
-	return fmt.Errorf("ext4img: creating a writable layer: %w", graphdriver.ErrNotSupported)
+// CreateReadWrite creates a layer with a writable disk, cloned from an empty
+// file system.
+func (d *Driver) CreateReadWrite(id, parent string, opts *graphdriver.CreateOpts) error {
+	if d.upperTemplate == "" {
+		return fmt.Errorf("ext4img: creating a writable layer needs the option %s.%s: %w", driverName, upperTemplateOption, graphdriver.ErrNotSupported)
+	}
+	if err := d.Create(id, parent, opts); err != nil {
+		return err
+	}
+	if err := cloneFile(d.upperTemplate, d.upperPath(id)); err != nil {
+		os.RemoveAll(d.dir(id))
+		return fmt.Errorf("ext4img: creating a writable layer: %w", err)
+	}
+	return nil
 }
 
 // CreateFromTemplate is not supported: it is used to change the ID mappings
@@ -240,9 +278,22 @@ func (d *Driver) ListLayers() ([]string, error) {
 	return layers, nil
 }
 
-// ReadWriteDiskUsage returns the disk usage of the layer's files.
+// ReadWriteDiskUsage returns the disk usage of the layer's files. The disk of
+// a writable layer is sparse: it counts for the space that it takes.
 func (d *Driver) ReadWriteDiskUsage(id string) (*directory.DiskUsage, error) {
-	return directory.Usage(d.dir(id))
+	usage, err := directory.Usage(d.dir(id))
+	if err != nil {
+		return nil, err
+	}
+	st, err := os.Stat(d.upperPath(id))
+	if errors.Is(err, fs.ErrNotExist) {
+		return usage, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	usage.Size += allocatedSize(st) - st.Size()
+	return usage, nil
 }
 
 // ApplyDiff converts the layer tar stream into the image of the layer. The
@@ -304,7 +355,8 @@ func (g *fileGetter) Get(name string) (io.ReadCloser, error) {
 }
 
 // DiffSize returns the size of the files of a layer. Only the difference
-// with the layer's own parent is supported.
+// with the layer's own parent is supported. For a writable layer it is the
+// space that its disk takes.
 func (d *Driver) DiffSize(id string, _ *idtools.IDMappings, parent string, _ *idtools.IDMappings, _ string) (int64, error) {
 	actual, err := d.parent(id)
 	if err != nil {
@@ -312,6 +364,9 @@ func (d *Driver) DiffSize(id string, _ *idtools.IDMappings, parent string, _ *id
 	}
 	if parent != actual {
 		return -1, fmt.Errorf("ext4img: comparing layer %s with %q: %w", id, parent, graphdriver.ErrNotSupported)
+	}
+	if st, err := os.Stat(d.upperPath(id)); err == nil {
+		return allocatedSize(st), nil
 	}
 	img, err := openImage(d.imagePath(id))
 	if errors.Is(err, fs.ErrNotExist) && d.Exists(id) {

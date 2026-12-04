@@ -52,6 +52,13 @@ func TestParseDriverOption(t *testing.T) {
 			wantValue:  "20G",
 		},
 		{
+			name:       "valid option with ext4img driver",
+			option:     "ext4img.upper_template=/some/Path",
+			wantDriver: "ext4img",
+			wantKey:    "upper_template",
+			wantValue:  "/some/Path",
+		},
+		{
 			name:       "spaces are trimmed",
 			option:     " key= val ",
 			wantDriver: "",
